@@ -1,6 +1,8 @@
 ---
 name: chartbook
 description: Help users work with ChartBook - a data science documentation platform for organizing pipelines, charts, and dataframes
+metadata:
+  chartbook-version: "0.4.0"
 ---
 
 # ChartBook Assistant
@@ -23,90 +25,321 @@ ChartBook is a developer platform for data science teams to discover, document, 
 ## Key CLI Commands
 
 ```bash
-chartbook init              # Scaffold new project (requires chartbook[all])
-chartbook build           # Generate HTML documentation website
-chartbook build -f        # Force overwrite existing docs
-chartbook publish            # Publish to directory
+chartbook init              # Scaffold new project from the cookiecutter template
+chartbook init --git        # ...and git init + initial commit
+chartbook init --github     # ...and create a private GitHub repo with gh, then push (--public to override)
+chartbook docs build     # Render the HTML documentation website (was `chartbook docs`; `chartbook run` before that)
+chartbook docs build -f  # Force overwrite existing docs
+chartbook docs build -f --incremental  # Keep _docs/ and redo only what changed since last time
+chartbook docs build -f --watch  # Incremental build, then rebuild on every file change (Ctrl-C to stop)
+chartbook docs open         # Open project docs in default browser (was `chartbook browse`)
+# every build also writes docs/index.json: one record per pipeline, dataframe, column,
+# chart, notebook and note, each with an ID (scope/pipeline:kind/name) and a content hash,
+# and docs/llms.txt: one line per pipeline, dataframe, chart, model and files asset with its ID and a
+# link to its page (a catalog's also links every version's own llms.txt). To find your way
+# around a built site or catalog, read its llms.txt first
+chartbook check             # CI gate: missing metadata, broken paths, dependencies that cannot be found, expiring licenses
+chartbook check --skip-outputs  # same, without requiring built data/charts/notebooks (for CI)
+chartbook trust             # Say this folder's pipeline is yours to build (at a terminal, the first build/run/docs build asks instead: y trusts, r renders without its code, Enter stops). Until then `docs` renders it as a store build (no query run, nothing read from outside the folder, a warning) and `run` REFUSES to run its script. A project `chartbook init` made is trusted already; CI trusts its checkout; CHARTBOOK_TRUST=all trusts every folder
+chartbook trust --render    # ...to render only: queries run and files it names are read, no build script
+chartbook path <name>       # Print the path chartbook.toml declares for a dataframe
+chartbook path chart/<name> # ...for a chart (also notebook/<name>, note/<name>, model/<name>, file/<name>)
+chartbook path file/<name> --files  # the asset's files, one per line, sorted: a folder's files, a glob's matches
+chartbook path model/<name>@<version>  # a version of a model, in the store: by the start of its hash (@7f3a9c2e41b0) or by a label (@champion)
+chartbook path <dep>:model/<name>@champion  # another pipeline's labelled version: the label as pinned in chartbook.lock; `chartbook update` moves it
+chartbook path <pipeline>:<name>  # another pipeline's asset: the pinned copy (needs [dependencies] + chartbook pin)
+chartbook publish           # Publish to directory
 chartbook create-data-glimpses  # Create data summary report
-chartbook config             # Configure default catalog path
-chartbook ls                 # List all pipelines, dataframes, charts
-chartbook ls pipelines       # List pipelines only
-chartbook ls dataframes      # List dataframes only
-chartbook ls charts          # List charts only
+chartbook run --snapshot    # In a pipeline OTHERS depend on: build, then declare the build ready (a snapshot). Refuses BEFORE building if anything in its folder is uncommitted
+chartbook snapshot          # The second half alone: copies its built assets to the store, labelled with the commit. Takes your word that they were built by that commit. Refuses unless its pins account for every dependency (run `chartbook pin` first)
+chartbook restore           # The mirror of snapshot: puts this pipeline's assets back on disk from its snapshots. With no names, every asset marked `keep = true` that is missing; `chartbook restore embeddings model/forecaster` puts those back, kept or not. Never writes over a file. Exits 0 on a first build with nothing to restore
+chartbook lineage           # Every snapshot upstream of this pipeline, walked through the pins and checked by hash; --check for CI, --rehash to re-hash the bytes. `chartbook snapshot --deep` refuses on an upstream gap
+chartbook add acme/rates    # Declare a dependency by its ID ("acme/rates" = {} under [dependencies]) and pin its newest snapshot from the store: no folder of it, no clone; --as NAME, --commit C
+chartbook pin               # Freeze what [dependencies] have: each one's newest snapshot (never its folder); hashes and commit into chartbook.lock (commit it); clones git dependencies
+chartbook pin --frozen      # Writes nothing but, where it can, the store's note that this machine reads these pins (so gc elsewhere keeps them). Exit 1 unless chartbook.lock is complete and every pin is in the store. For CI and a read-only shared store
+chartbook index diff BEFORE AFTER  # What changed between two builds from their index.json (or site folders): data, pins, versions, labels, staleness. --json, --exit-code
+chartbook update [dep...]   # Move pins forward to each dependency's newest snapshot (pin never moves an existing pin)
+chartbook run               # Pin what has no pin, then run this pipeline's [scripts] build. Never moves a pin. NEVER builds in a folder it depends on
+chartbook run --frozen      # Pin nothing, fetch nothing, write nothing but the store's note for gc; build only if every pin is in the store (CI). Not with --snapshot
+chartbook run <script>      # ...or another named script, e.g. `chartbook run test` (pins nothing)
+chartbook run --force       # Also rebuild git dependencies (each is built once, in a clean copy); refreshes data they pull from outside
+chartbook run --remake      # Build even though a `keep = true` asset is missing while the store has a version of it. Without it, `run` and `build` STOP before the build script and say `chartbook restore` or `--remake`. To remake one on purpose: delete the file, then --remake
+chartbook store info        # Which store this machine uses and what set it (CHARTBOOK_STORE, your settings, the organization's, or the default); check it on each machine that shares a store (a synced folder, a shared disk)
+chartbook store verify      # Re-hash everything in the store (~/.chartbook/store, `[store] url` in settings, or CHARTBOOK_STORE; a folder or s3://bucket/prefix with chartbook[s3]); exit 1 if an object changed
+chartbook store gc          # Remove old snapshots (unpinned, not the newest of their repository, unlabelled, >7 days; --keep-days) and what nothing names; lists and asks first (--dry-run, --yes); --keep-lineage keeps every snapshot upstream of a kept one; --aggressive lets git tags, branches and model labels keep nothing. A git tag names a version (snapshots record their commit's tags). Every version of a `keep = true` asset is kept, --aggressive too, and gc prints the bill per asset
+chartbook store migrate     # Move a store made by ChartBook 0.2 to 0.3's layout, once, after every machine that uses it has 0.3 (--dry-run first)
+chartbook store export ID --to DIR  # Write one pipeline's snapshots into DIR/pipelines/<pipeline>/ to send someone (--latest: the newest alone, complete; --snapshot COMMIT[@MADE_AT])
+chartbook store import DIR  # Copy the snapshots DIR holds (an export, or a pipeline's folder copied by hand) into this store, every file checked; nothing is copied twice or written over
+chartbook config            # Configure default catalog path (interactive)
+chartbook install claude-skill            # Install THIS skill user-level (~/.claude/skills/chartbook, or $CLAUDE_CONFIG_DIR); the front matter above names the ChartBook it is for
+chartbook install claude-skill --project  # ...into ./.claude/skills/chartbook, to commit with a repo. A copy for an older ChartBook is replaced and said; any command at a terminal, and `chartbook check`, say when a copy is stale
+chartbook catalog init      # Create ~/.chartbook/catalog.toml
+chartbook catalog migrate   # Upgrade an old folder catalog, keeping a backup
+chartbook store add team /path/to/shared/store --pipelines acme/rates
+chartbook store remove team # Remove the definition; keep the files
+chartbook store move acme/rates --to team --dry-run
+chartbook ls stores
+chartbook ls versions
+chartbook link acme/rates ../rates # Local working-copy override; delete chartbook.links.toml to restore pins
+chartbook catalog disable <id>   # Disable a pipeline (skip during builds)
+chartbook catalog enable <id>    # Re-enable a disabled pipeline
+chartbook catalog build       # Render the global catalog's site (was `catalog generate`)
+chartbook catalog open           # Open the global catalog's site in the browser (was `catalog browse`)
+chartbook ls                # List all pipelines, dataframes, charts
+chartbook ls pipelines      # List pipelines only
+chartbook ls dataframes     # List dataframes only
+chartbook ls charts         # List charts only
 chartbook data get-path --pipeline <id> --dataframe <id>   # Get parquet path
 chartbook data get-docs --pipeline <id> --dataframe <id>   # Print docs content
 chartbook data get-docs-path --pipeline <id> --dataframe <id>  # Get docs path
 ```
 
+For detailed catalog management commands, browsing, and data access workflows, see **catalog_system.md**.
+
+## Global Config Directory (`~/.chartbook/`)
+
+```
+~/.chartbook/
+├── settings.toml        # User settings: [catalog] path, [store] url, [git] path, [cache] path, [resolve] default_host
+├── catalog.toml         # Default global catalog; [stores] lists named stores
+├── sources.toml         # This machine's urls and credentials for a pipeline's [sources]
+├── trust.toml           # Pipelines and repositories this user trusts a build of (chartbook trust); CI trusts the checkout, CHARTBOOK_TRUST=all every folder
+├── machine-id           # What names this machine in a store's notes of lockfiles (or CHARTBOOK_MACHINE_ID)
+├── store/               # The store: snapshots and pinned copies, by content hash ([store] url or CHARTBOOK_STORE moves it)
+├── cache/               # What was read from a remote store, and each version's built site ([cache] path, CHARTBOOK_CACHE)
+├── git/                 # Clones of git dependencies ([git] path, CHARTBOOK_GIT_CACHE)
+├── artifacts/           # Auxiliary files (e.g. cached data)
+├── docs/                # Rendered catalog HTML (from `catalog build`)
+├── _docs/               # Temp Sphinx build dir (auto-cleaned)
+└── _docs_src/           # Temp source dir (auto-cleaned)
+```
+
+**Catalog path resolution order:**
+1. Explicit `--catalog` flag on CLI commands
+2. `catalog.path` from `~/.chartbook/settings.toml`
+3. `~/.chartbook/catalog.toml` if it exists
+4. Auto-prompt to create one (interactive TTY only)
+
 ## Configuration File
 
-Projects use `chartbook.toml` with these sections:
+Projects use `chartbook.toml` with these sections (all `[project]` keys are optional — an empty file is a valid pipeline manifest):
 
-- `[config]`: Project type (pipeline/catalog) and version
-- `[site]`: Title, author, copyright, logo, `enable_data_download`
-- `[pipeline]`: ID, name, description, developer info
+- `[project]`: All project metadata — name, description, maintainer, contributors, repo_url, copyright, logo/favicon, os_compatibility, `site_dir` (custom site pages, defaults to `./docs_src/site/` when it exists), `enable_data_download`, `writer` (`"sphinx"` by default; `"mkdocs"` builds the site with MkDocs, `pip install chartbook[mkdocs]`). `build` here is the old place for `[scripts] build`, still read
+- `[scripts]`: Named commands, one string each; `build` is what `chartbook run` and `chartbook run` run
+- `[models]`: Trained models (`path`, `trained_on`, `metrics_path`, a write-up), with `[models.<id>.aliases]` for labelled versions
+- `[files]`: Files that are not tables, whatever is inside (gzipped JSON lines, text, HTML, PDFs, images, arrays, a SQLite file, a vendor's zip): `path` (a file, a folder or a glob) and a dataframe's governance fields (`description`, a write-up, `sources`, `providers`, `license`, `restrictions`, `tags`, `keep`). Addressed `file/<name>`
+- `[dependencies]`: Other pipelines this one reads from, by ID: `"acme/rates" = {}` (its snapshots in the store), `{ path = "../x" }` (a folder, for two pipelines in one repository) or `{ git = "…" }` (a repository)
+- `[sources]`: Named database connections (DuckDB; Databricks, experimental) that a dataframe's `table` or `query` is read from
 - `[charts]`: Chart definitions with metadata
 - `[dataframes]`: Data source definitions with governance info
 - `[notebooks]`: Jupyter notebook references
 - `[notes]`: Additional documentation
+- `[pipelines]`: Pipeline registry (catalogs only, scoped keys like `"ftsfr/crsp_treasury"`)
+- `[policy]`: Required-field policy. A catalog's holds its pipelines to it; a lone pipeline's own holds it when it is checked or built by itself
+
+A pipeline uses `chartbook.toml`; a catalog uses `catalog.toml` with `[stores]`. An explicit `type = "pipeline"`/`"catalog"` in `[project]` is allowed; contradictions with the file structure are errors. There is no format version key.
+
+For complete TOML field references, required fields, and full configuration examples, see **manifest_files.md**.
+
+### Pipeline disable/enable
+
+Pipelines in a catalog can be temporarily disabled by adding `disabled = true`:
+
+```toml
+[pipelines."ftsfr/sovereign_bonds"]
+disabled = true
+```
+
 
 ## Data Loading API
 
 ```python
 from chartbook import data
 
-# Load a dataframe
-df = data.load(pipeline="PROJ", dataframe="my_data")
+# Load a dataframe (returns Polars LazyFrame by default) — bare pipeline name
+lf = data.load(pipeline="crsp_treasury", dataframe="my_data")
 
-# Load with format specification
-df = data.load(pipeline="PROJ", dataframe="my_data", format="polars")
+# Scoped pipeline name (canonical; required when a bare name is ambiguous)
+lf = data.load(pipeline="ftsfr/crsp_treasury", dataframe="my_data")
 
-# Load as Polars LazyFrame
-lf = data.load(pipeline="PROJ", dataframe="my_data", format="polars-lazyframe")
+# Load as Polars eager DataFrame
+df = data.load(pipeline="crsp_treasury", dataframe="my_data", format="polars_eager")
+
+# Load as pandas DataFrame
+df = data.load(pipeline="crsp_treasury", dataframe="my_data", format="pandas")
 
 # Load with explicit catalog path
-df = data.load(pipeline="PROJ", dataframe="my_data", catalog_path="/path/to/catalog")
+lf = data.load(pipeline="crsp_treasury", dataframe="my_data", catalog_path="/path/to/catalog")
+# Through a catalog, it is the pipeline's NEWEST SNAPSHOT in the store (its pin, in a pipeline
+# that declares it). With no snapshot, make one or explicitly link the dependency.
 
-# Get data file path
-path = data.get_data_path(pipeline="PROJ", dataframe="my_data")
+# Get data file path (through the catalog)
+path = data.get_data_path(pipeline="crsp_treasury", dataframe="my_data")
+
+# Inside a pipeline: the path its own chartbook.toml declares for a dataframe.
+# No catalog needed; the file need not exist yet, so use it for dodo.py targets
+# and for writing outputs.
+df.to_parquet(data.path("my_data"))
+
+# The same for any other asset: put its kind in front of the name
+# (chart/, notebook/, note/). data.path(x) is assets.path(x, kind="dataframe").
+from chartbook import assets
+fig.write_html(assets.path("chart/my_chart"))
+
+# A trained model is declared in [models.<id>] (path, trained_on, metrics_path,
+# docs_path) and gets a page with its scores and lineage. ChartBook never loads
+# a model; it hands out the path.
+from chartbook import models
+joblib.dump(model, models.path("my_model"))
+# A VERSION of a model is made by a snapshot (`chartbook run --snapshot`), named by
+# the start of its content hash, and labelled in chartbook.toml:
+#   [models.my_model.aliases]
+#   champion = "7f3a9c2e41b0"
+# models.path("my_model@champion") is that version in the store (read-only);
+# models.versions("my_model") lists them with their scores and commits.
+
+# Files that are not tables (an archive of .jsonl.gz, a corpus of HTML, PDFs, images,
+# .npy arrays) are declared in [files.<id>] with a path (file, folder or glob) and get
+# a page: file count, sizes, types, a listing and a short preview. ChartBook never
+# reads them; your code does. NEVER declare them under [dataframes]: data.load reads tables.
+paths = assets.files("file/filings")          # the files, sorted (a folder's, a glob's matches)
+table = assets.index("file/filings")          # LazyFrame: path, size_bytes, sha256, key=value folder keys
+# assets.files() works for a dataframe of many parts too: read a big glob a file at a time.
+
+# Another pipeline this one reads from is declared in chartbook.toml:
+#   [dependencies]
+#   "ftsfr/fed_yield_curve" = { path = "../fed_yield_curve" }
+# The other pipeline's owner declares a build ready there: `chartbook snapshot`
+# (everything committed first). Then here: `chartbook pin` (writes chartbook.lock;
+# commit it), or `chartbook run`, which pins what has no pin and builds THIS pipeline,
+# or just a first data.load(), which pins it and says so on stderr. Before a pin:
+#   declared, not pinned      -> pinned now to its newest snapshot (a git one: `chartbook pin`)
+#   not in [dependencies]     -> its newest snapshot + UnrecordedReadWarning; `chartbook add <id>`
+#   no snapshot              -> snapshot required, or explicit `chartbook link ID FOLDER`
+#   no chartbook.toml at all  -> its newest snapshot, silently
+# Explicit links override pins for development, warn, and prevent snapshots. CI and --frozen ignore them.
+# In a build under `chartbook run` (CHARTBOOK_BATCH=1), unrecorded reads are refused. After that,
+# "pipeline:name" is that pipeline's asset AS PINNED: a frozen copy in the store,
+# not its working directory. It changes only on `chartbook update`. Read-only.
+rates = data.load("fed_yield_curve:treasury_rates")           # LazyFrame, pinned copy
+path = data.path("fed_yield_curve:treasury_rates")            # its path in the store
+chart = assets.path("fed_yield_curve:chart/curve_today")      # any kind of asset
+mine = data.load("my_data")                                   # this pipeline's own, live
+# ChartBook NEVER selects columns or rows. "my_data#col" is an address for
+# documenting a column and is refused by data.load()/data.path(). Load or locate
+# the whole dataframe, then use polars or SQL:
+one = data.load("my_data").select("date", "DGS10")
+# SQL: name dataframes in braces; ChartBook substitutes names and the engine runs the rest
+# (DuckDB for files and DuckDB sources; the warehouse for a databricks source).
+# A file is read_parquet('…'), read_csv('…', …) or read_json('…', …) by its format, a [sources]
+# table its identifier, a query a sub-select. An Arrow IPC file is handed to DuckDB as a dataset.
+joined = data.sql("select a.date, a.x, b.y from {my_data} a join {other} b using (date)")
+# A literal brace is written twice: data.sql("select {{'a': 1}} s from {my_data}")
+data.ref("my_data")        # the name to paste into SQL you run yourself
+data.connect("local")      # the raw connection to [sources.local]: read-only duckdb, or the Databricks connector's
+# A dataframe may live in a source instead of a file (then it has no path):
+#   [sources.local]            backend = "duckdb"   url = "duckdb:///./_data/x.duckdb"
+#   (or backend = "databricks", url = "databricks://<host>?http_path=...", with DATABRICKS_HOST + DATABRICKS_TOKEN set)
+#   [dataframes.slopes]        source = "local"     query = "select ... from t"   # or table = "t"
+# A model's trained_on = ["fed_yield_curve:treasury_rates"] must name a declared
+# dependency; `chartbook check` verifies the dataframe exists there.
+
+# An output that cost money or compute to make (a paid API run over a corpus, a trained
+# PyTorch or language model, a vendor pull under a quota, a scrape that cannot be redone):
+#   [dataframes.embeddings]   path = "./_data/embeddings.parquet"   keep = true
+# keep = true (the only value) on any dataframe, chart, notebook, note, model or files asset: every
+# version stays in the store; `chartbook restore` puts it back after a clean or a clone;
+# `chartbook run` stops before remaking it (`--remake` to go on). For doit, give the costly
+# task `targets` and `uptodate: [True]` and NO file_dep: it then runs only when its file is missing.
+
+# A throwaway directory for intermediates (<pipeline>/_data/_scratch/):
+# not an asset, git-ignored, safe to delete
+tmp = data.scratch() / "raw_download.csv"
 
 # Get documentation content as a string
-docs = data.get_docs(pipeline="PROJ", dataframe="my_data")
+docs = data.get_docs(pipeline="crsp_treasury", dataframe="my_data")
 
 # Get path to documentation source file
-docs_path = data.get_docs_path(pipeline="PROJ", dataframe="my_data")
+docs_path = data.get_docs_path(pipeline="crsp_treasury", dataframe="my_data")
 ```
+
+The `pipeline` argument accepts a bare name (resolved against the catalog when unambiguous), a scoped name (`scope/name`), or a repo URL (normalized to a scoped name). An `@rev` suffix and a registry prefix (`registry.example/scope/name`) are reserved but not yet supported.
+
+For advanced loading options, format details, and catalog setup, see **catalog_system.md**.
+
+### Hive-Partitioned Data
+
+Use glob patterns in the dataframe `path` field for hive-partitioned datasets:
+
+```toml
+[dataframes.my_data]
+path = "./_data/hive_dataset/**/*.parquet"
+docs = "Hive-partitioned dataset."
+```
+
+Polars `scan_parquet` handles glob patterns natively with automatic hive partitioning. Every `format=` of `data.load` reads a glob (`"pandas"` and `"polars_eager"` collect the LazyFrame).
+
+A dataframe's file may be parquet, CSV/TSV, JSON lines (gzipped or not) or Arrow IPC. The path's ending says which (`.csv`, `.tsv`, `.csv.gz`, `.jsonl`, `.ndjson`, `.jsonl.gz`, `.arrow`, `.feather`, `.ipc`); anything else, a folder included, is parquet unless `format = "parquet" | "csv" | "jsonl" | "ipc"` says otherwise. `read_options` (polars' names: `separator`, `has_header`, `quote_char`, `skip_lines`, `null_values`, `decimal_comma`, `schema_overrides`, `infer_schema_length`) go to the CSV or JSON lines reader, in `data.load` and, under DuckDB's names and meaning the same, in `data.sql`; polars' `comment_prefix` and `skip_rows` are not taken. A file that is not a table belongs under `[files]`, not `[dataframes]`.
 
 ## Directory Structure
 
 ```
 my-pipeline/
-├── chartbook.toml      # Configuration
+├── chartbook.toml       # Configuration
 ├── _data/               # Parquet data files
 ├── _output/             # Generated HTML charts
 ├── docs_src/            # Markdown documentation
 │   ├── charts/
-│   └── dataframes/
+│   ├── dataframes/
+│   └── site/            # (Optional) Custom site pages (site_dir)
+│       ├── index_toc.md # Controls toctree injection into index page
+│       └── *.md         # Custom markdown pages
 └── src/                 # Python source code
 ```
+
+## Plotting API
+
+```python
+import chartbook
+
+# Basic charts — returns ChartResult with .show() and .save(chart_id)
+chartbook.plotting.line(df, x="date", y="value", title="GDP")
+chartbook.plotting.bar(df, x="category", y="amount")
+chartbook.plotting.scatter(df, x="x", y="y")
+chartbook.plotting.pie(df, names="category", values="amount")
+chartbook.plotting.area(df, x="date", y="value")
+
+# Dual-axis chart
+chartbook.plotting.dual(df, x="date", left_y="gdp", right_y="rate",
+                         left_type="bar", right_type="line")
+
+# Configuration
+chartbook.plotting.configure(nber_recessions=True, default_output_dir="./_output")
+chartbook.plotting.set_style("chartbook")
+```
+
+Included in every install (`pip install chartbook`).
 
 ## Quick Start Configuration
 
 ```toml
-[config]
-type = "pipeline"
-chartbook_format_version = "0.0.9"
-
-[site]
-title = "My Analytics"
-author = "Your Name"
-copyright = "2026"
-
-[pipeline]
-id = "MYPROJ"
-pipeline_name = "My Pipeline"
-pipeline_description = "Description"
-lead_pipeline_developer = "Your Name"
+[project]
+name = "My Pipeline"
+description = "Description"
+maintainer = "Your Name"
+# id = "myorg/my_pipeline"       # Optional: scoped ID (default derived from git remote + dirname)
+requires_chartbook = ">=0.4.0"   # Optional: an older ChartBook stops and says how to upgrade (`chartbook init` writes it)
+# site_dir = "./docs_src/site/"  # Optional: default when the directory exists
+# writer = "mkdocs"              # Optional: build the site with MkDocs instead of Sphinx (pip install chartbook[mkdocs])
 ```
 
-See REFERENCE.md for complete configuration examples and all available fields.
+Every key is optional — an empty `chartbook.toml` is a valid pipeline manifest.
+
+## Troubleshooting
+
+- **Module Not Found**: Run `pip show chartbook` to verify installation
+- **Permission Errors**: On Windows, run as administrator
+- **Sphinx Build Errors**: Check all required files exist
+- **Path Errors**: Use relative paths from project root
+- **TOML Syntax**: Validate with online TOML validators
+- **site_dir errors**: Ensure the directory exists and does not contain a `cb/` subdirectory (reserved namespace)
