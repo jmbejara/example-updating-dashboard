@@ -10,7 +10,7 @@
 # to match the appropriate syntax:
 ABlog==0.11.11
 black==24.8.0
-chartbook>=0.4.0
+chartbook>=0.6.0
 colorama
 doit==0.36.0
 fabric==3.2.2
